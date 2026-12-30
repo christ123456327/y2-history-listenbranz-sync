@@ -4,9 +4,15 @@ Your listening history on the Innioasis Y2, in the look of the Reborn player. It
 Reborn writes, shows it with your own cover art, and syncs it with [ListenBrainz](https://listenbrainz.org) in both
 directions.
 
-<img width="480" height="360" alt="Cover Flow of the most played albums" src="https://github.com/user-attachments/assets/445d9a7b-06dd-4ebe-8a20-76ed190ec2e4" />
+# Images
 
-<img width="480" height="360" alt="Home screen" src="https://github.com/user-attachments/assets/9526c0b2-bd45-4535-9916-afac95831355" />
+<img width="480" height="360" alt="image" src="https://github.com/user-attachments/assets/b7364bc2-0c16-4d7a-bf9e-e308f0de9817" />
+
+
+<img width="480" height="360" alt="image" src="https://github.com/user-attachments/assets/243d64f7-aae4-4516-a7d0-457481e074ca" />
+
+
+<img width="896" height="1344" alt="image" src="https://github.com/user-attachments/assets/dd414a4b-efcf-4bde-9a73-ae79622418b8" />
 
 ## Features
 
