@@ -18,7 +18,10 @@
 enum { HOME, RECENT, ALBUMS, ARTISTS, SONGS, ALBUM, ARTIST, SONG, STATS, SETTINGS };
 enum { R_DAY, R_PLAY, R_RANK, R_SETTING };
 enum { BY_ALBUM, BY_ARTIST, BY_SONG };
-enum { S_ZONE, S_CLOCK, S_COVERS, S_CLEAR, S_COUNT };
+enum { S_SYNC, S_TOP, S_ZONE, S_CLOCK, S_COVERS, S_CLEAR, S_COUNT };
+/* How many artists and albums the top lists show; 0: all of them. */
+static const int limits[] = {10, 25, 50, 75, 100, 200, 0};
+#define LIMITS ((int)(sizeof(limits) / sizeof(*limits)))
 static const char *const period_names[] = {"7 Days", "30 Days", "Year", "All Time"};
 static const int period_days[] = {7, 30, 365, 0};
 
@@ -35,7 +38,10 @@ static int row_count, row_room, content;
 static ranked *top;
 static int top_count;
 static int period = 3, offset_minutes = -420, clock24 = 1, stats_page;
-static bool dirty = true, editing_zone, asking, answer_clear, moving;
+static bool dirty = true, editing_zone, asking, answer_clear, moving, reporting, quitting;
+static sync_report report;
+static int limit = 50;
+static char sync_line[128];
 static float flow, home_glide, fade = 1, page_slide;
 static uint32_t previous[W * H], wash[W * H];
 static uint32_t wash_colour = 1;
@@ -143,6 +149,9 @@ static ranked *rank(int by, int days, int only_by, uint64_t only, int *found) {
     return all;
 }
 
+/* The top lists of artists and albums end at the chosen place. */
+static void shorten(int *count) { if (limit && *count > limit) *count = limit; }
+
 /* What the home screen shows beside its menu. */
 static struct { int record[3]; int count[3]; int today, best; } home;
 static void sum_home(void) {
@@ -190,10 +199,12 @@ static void build(void) {
         }
     } else if (v->kind == ALBUMS) {
         top = rank(BY_ALBUM, period_days[period], -1, 0, &top_count);
+        shorten(&top_count);
         for (int i = 0; in_front && i < top_count; i++)
             if (top[i].key == in_front) { flow += i - v->sel; v->sel = i; break; }
     } else if (v->kind == ARTISTS || v->kind == SONGS) {
         top = rank(v->kind == ARTISTS ? BY_ARTIST : BY_SONG, period_days[period], -1, 0, &top_count);
+        if (v->kind == ARTISTS) shorten(&top_count);
         for (int i = 0; i < top_count; i++) add_row(R_RANK, i, 0, 53);
     } else if (is_detail(v->kind)) {
         /* `id` is one of its plays: the same however the rankings change. */
@@ -208,6 +219,7 @@ static void build(void) {
             for (int i = 0; i < top_count; i++) add_row(R_RANK, i, 1, 46);
         }
     } else if (v->kind == SETTINGS) {
+        sync_status(app, sync_line, sizeof(sync_line));
         for (int i = 0; i < S_COUNT; i++) add_row(R_SETTING, i, 0, 53);
     }
     int choices = v->kind == ALBUMS ? top_count : row_count;
@@ -392,16 +404,20 @@ static void draw_item(const view *v, int i, float y) {
         gfx_round(386, mid + 7, 70, 3, 1.5f, FAINT);
         gfx_round(456 - 70 * part, mid + 7, 70 * part, 3, 1.5f, OPAQUE | ACCENT);
     } else {
-        static const char *const names[] = {"Time Zone", "Clock", "Reload Covers", "Clear History"};
-        static const char *const notes[] = {"For days and times", "How times are written",
+        static const char *const names[] = {"Sync ListenBrainz", "Top List Size", "Time Zone", "Clock",
+                                            "Reload Covers", "Clear History"};
+        const char *const notes[] = {sync_line, "Top Artists and Top Albums", "For days and times", "How times are written",
                                             "After you change pictures", "Start counting from now"};
         side[0] = 0;
-        if (r->ref == S_ZONE) {
+        if (r->ref == S_TOP) {
+            if (limits[0] && limit) snprintf(side, sizeof(side), "Top %d", limit);
+            else snprintf(side, sizeof(side), "All");
+        } else if (r->ref == S_ZONE) {
             int m = abs(offset_minutes);
             snprintf(side, sizeof(side), editing_zone ? "‹ UTC%c%02d:%02d ›" : "UTC%c%02d:%02d", offset_minutes < 0 ? '-' : '+', m / 60, m % 60);
         } else if (r->ref == S_CLOCK) snprintf(side, sizeof(side), clock24 ? "24-hour" : "12-hour");
         gfx_text(28, mid - 8, font, 16, r->ref == S_CLEAR ? 0xFFFF7864u : TEXT, names[r->ref], 250);
-        gfx_text(28, mid + 12, F_REGULAR, 11, MUTED, notes[r->ref], 250);
+        gfx_text(28, mid + 12, F_REGULAR, 11, MUTED, notes[r->ref], r->ref == S_SYNC ? 420 : 300);
         right(452, mid, F_REGULAR, 14, r->ref == S_ZONE && editing_zone ? OPAQUE | ACCENT : MUTED, side);
     }
 }
@@ -710,7 +726,9 @@ static void draw_empty(void) {
         centred(240, 246, F_BOLD, 13, TEXT, "Also Write .scrobbler.log", 450);
     } else centred(240, 212, F_REGULAR, 14, MUTED, "The log is there but holds no plays since you cleared it or began.", 450);
     centred(240, 286, F_REGULAR, 12, DIM, "A song counts after half of it, or 4 minutes.", 440);
-    centred(240, 322, F_REGULAR, 11, DIM, "Back to leave", 440);
+    char token[80];
+    centred(240, 322, F_REGULAR, 11, DIM, sync_token(app, token, sizeof(token)) ?
+            "Select: get your ListenBrainz history  ·  Back: leave" : "Back to leave", 440);
 }
 
 static void draw_question(void) {
@@ -718,12 +736,22 @@ static void draw_question(void) {
     gfx_round(60, 72, 360, 216, 18, 0xFF17191Fu);
     centred(240, 104, F_BOLD, 19, TEXT, "Clear History?", 330);
     centred(240, 138, F_REGULAR, 13, MUTED, "Everything up to now leaves this app.", 330);
-    centred(240, 158, F_REGULAR, 13, MUTED, "Your .scrobbler.log is not changed.", 330);
+    centred(240, 158, F_REGULAR, 13, MUTED, "Your log and ListenBrainz are not changed.", 330);
     for (int i = 0; i < 2; i++) {
         bool on = answer_clear == (i == 1);
         gfx_round(80, 184 + i * 48, 320, 40, 20, on ? (i ? 0xFFC0473Au : OPAQUE | ACCENT) : GLASS);
         centred(240, 204 + i * 48, on ? F_BOLD : F_REGULAR, 15, TEXT, i ? "Clear" : "Cancel", 300);
     }
+}
+
+static void draw_report(void) {
+    gfx_rect(0, 0, W, H, 0xB0000000u);
+    gfx_round(40, 80, 400, 200, 18, 0xFF17191Fu);
+    centred(240, 112, F_BOLD, 19, TEXT, report.title, 370);
+    for (int i = 0; i < 3; i++)
+        centred(240, 150 + i * 24, F_REGULAR, 13, i ? MUTED : TEXT, report.line[i], 376);
+    gfx_round(80, 228, 320, 36, 18, OPAQUE | ACCENT);
+    centred(240, 246, F_BOLD, 14, TEXT, "OK", 300);
 }
 
 static void draw(void) {
@@ -736,6 +764,7 @@ static void draw(void) {
     else if (v->kind == STATS) draw_stats();
     else draw_list();
     if (asking) draw_question();
+    if (reporting) draw_report();
     if (fade < 1) {
         uint32_t *s = y2_pixels(app);
         unsigned a = (unsigned)(fade * 256);
@@ -764,7 +793,7 @@ static void open_view(int kind, int id) {
 }
 static void save_settings(void) {
     char text[64];
-    int n = snprintf(text, sizeof(text), "%d %d", offset_minutes, clock24);
+    int n = snprintf(text, sizeof(text), "%d %d %d", offset_minutes, clock24, limit);
     y2_save(app, "settings", text, (size_t)n);
 }
 static void reload(void) {
@@ -774,10 +803,25 @@ static void reload(void) {
     dirty = true;
 }
 
+static void synchronise(void) {
+    y2_keep_awake(app, true);
+    sync_run(app, &plays, offset_minutes, &report);    /* stops the covers' thread */
+    y2_keep_awake(app, false);
+    if (report.end) { quitting = true; return; }
+    reload();
+    /* the plays have new places: pages that hold one are closed */
+    if (depth && is_detail(stack[depth].kind)) depth = 0;
+    reporting = true;
+}
+
 /* false: the app is to end. */
 static bool pressed(int button) {
     view *v = &stack[depth];
     int step = button == Y2_WHEEL_ON ? 1 : button == Y2_WHEEL_BACK ? -1 : 0;
+    if (reporting) {
+        if (button == Y2_SELECT || button == Y2_BACK) reporting = false;
+        return true;
+    }
     if (asking) {
         if (step) answer_clear = step > 0;
         if (button == Y2_BACK || (button == Y2_SELECT && !answer_clear)) asking = false;
@@ -808,7 +852,11 @@ static bool pressed(int button) {
         stack[depth].placed = false;
         return true;
     }
-    if (!plays.count) return true;
+    if (!plays.count) {
+        char token[80];
+        if (button == Y2_SELECT && sync_token(app, token, sizeof(token))) synchronise();
+        return !quitting;
+    }
     if (dirty) build();
     int other = button == Y2_NEXT || button == Y2_PLAY ? 1 : button == Y2_PREVIOUS ? -1 : 0;
     if (v->kind == HOME) {
@@ -857,6 +905,13 @@ static bool pressed(int button) {
             if (r->kind == R_PLAY && !r->extra) open_view(SONG, r->ref);
             else if (r->kind == R_RANK) open_view(v->kind == ARTISTS ? ARTIST : SONG, top[r->ref].first);
             else if (r->kind == R_SETTING) {
+                if (r->ref == S_SYNC) synchronise();
+                if (r->ref == S_TOP) {
+                    int at = 0;
+                    while (at < LIMITS - 1 && limits[at] != limit) at++;
+                    limit = limits[(at + 1) % LIMITS];
+                    save_settings();
+                }
                 if (r->ref == S_ZONE) editing_zone = true;
                 if (r->ref == S_CLOCK) { clock24 = !clock24; save_settings(); }
                 if (r->ref == S_COVERS) { art_rescan(); y2_working(app, "Looking for covers again …", -1); }
@@ -864,7 +919,7 @@ static bool pressed(int button) {
             }
         }
     }
-    return true;
+    return !quitting;
 }
 
 int main(void) {
@@ -877,8 +932,9 @@ int main(void) {
         return 1;
     }
     char *kept = y2_load(app, "settings", NULL);
-    int zone, hours;
-    if (kept && sscanf(kept, "%d %d", &zone, &hours) == 2 && zone >= -720 && zone <= 840) {
+    int zone, hours, most = 50;
+    if (kept && sscanf(kept, "%d %d %d", &zone, &hours, &most) >= 2 && zone >= -720 && zone <= 840) {
+        for (int i = 0; i < LIMITS; i++) if (limits[i] == most) limit = most;
         offset_minutes = zone;
         clock24 = hours != 0;
     }

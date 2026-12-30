@@ -2,10 +2,10 @@
   "schema": 1,
   "id": "history",
   "name": "History",
-  "version": "1",
+  "version": "2",
   "api": 2,
   "role": "app",
   "exec": "history",
-  "description": "Your listening history and top albums from .scrobbler.log, with your own cover art.",
-  "permissions": ["files"]
+  "description": "Your listening history and top albums, with cover art and ListenBrainz sync.",
+  "permissions": ["files", "network"]
 }

@@ -11,11 +11,13 @@
 
 #define MEMORY 96                     /* covers held in memory */
 #define DISK_MAX 320                  /* covers kept on the player, some 41 MB */
+#define WEB_MAX 400                   /* covers kept from the web, some 52 MB */
 #define PATH 1024
 
 typedef struct {
     char *artist, *album, *title;     /* folded */
     char *path;                       /* "" : looked for and not found; NULL: not looked for yet */
+    char web[37];                     /* the release whose cover the web has, "" unknown */
     int quality;                      /* 0 none, 1 album alone, 2 album and artist */
     bool shared;                      /* its folder holds other albums too */
     bool wanted, failed;
@@ -32,7 +34,7 @@ static struct {
     pthread_cond_t wake;
     bool running, stop, scanning, rescan;
     unsigned revision, clock;
-    int read, held, on_disk;
+    int read, held, on_disk, from_web;
 } a = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static bool stopping(void) {
@@ -280,16 +282,24 @@ static cover *from_file(const char *path) {
 static void count_copies(void) {
     const char *dir = getenv("Y2_PROGRAM_DATA");
     DIR *d = dir ? opendir(dir) : NULL;
-    a.on_disk = 0;
-    for (struct dirent *e; d && (e = readdir(d));) a.on_disk += !strncmp(e->d_name, "c-", 2);
+    a.on_disk = a.from_web = 0;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        a.on_disk += !strncmp(e->d_name, "c-", 2);
+        a.from_web += !strncmp(e->d_name, "w-", 2);
+    }
     if (d) closedir(d);
 }
 /* Rescan: forget the copies, so that a replaced cover.jpg shows. */
 static void drop_copies(void) {
     const char *dir = getenv("Y2_PROGRAM_DATA");
     DIR *d = dir ? opendir(dir) : NULL;
-    for (struct dirent *e; d && (e = readdir(d));)
-        if (!strncmp(e->d_name, "c-", 2)) unlinkat(dirfd(d), e->d_name, 0);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        struct stat found;
+        /* and the notes that the web had no cover: it may have one by now */
+        if (!strncmp(e->d_name, "c-", 2) ||
+            (!strncmp(e->d_name, "w-", 2) && !fstatat(dirfd(d), e->d_name, &found, 0) && !found.st_size))
+            unlinkat(dirfd(d), e->d_name, 0);
+    }
     if (d) closedir(d);
     a.on_disk = 0;
 }
@@ -319,12 +329,28 @@ static cover *make(const char *path, bool shared) {
     return c;
 }
 
+/* A cover that a sync has fetched. */
+static cover *from_web(const char *web) {
+    if (!*web) return NULL;
+    char name[48];
+    snprintf(name, sizeof(name), "w-%s", web);
+    size_t size;
+    char *kept = y2_load(a.p, name, &size);
+    cover *c = NULL;
+    if (kept && size == sizeof(cover)) {
+        c = xalloc(NULL, sizeof(cover));
+        memcpy(c, kept, sizeof(cover));
+    }
+    free(kept);
+    return c;
+}
+
 /* The wanted record that was drawn last; -1 when none waits. Lock held. */
 static int next_wanted(void) {
     int best = -1;
     for (int i = 0; i < a.count; i++) {
         entry *e = &a.list[i];
-        if (e->wanted && !e->image && !e->failed && e->path && *e->path && (best < 0 || e->used > a.list[best].used)) best = i;
+        if (e->wanted && !e->image && !e->failed && e->path && (*e->path || *e->web) && (best < 0 || e->used > a.list[best].used)) best = i;
     }
     return best;
 }
@@ -336,8 +362,11 @@ static void decode_waiting(void) {
         if (i < 0) { pthread_mutex_unlock(&a.lock); return; }
         char *path = xstrdup(a.list[i].path);
         bool shared = a.list[i].shared;
+        char web[37];
+        memcpy(web, a.list[i].web, sizeof(web));
         pthread_mutex_unlock(&a.lock);
-        cover *c = make(path, shared);
+        cover *c = *path ? make(path, shared) : NULL;
+        if (!c) c = from_web(web);      /* your own pictures come first */
         pthread_mutex_lock(&a.lock);
         entry *e = &a.list[i];
         e->wanted = false;
@@ -457,6 +486,7 @@ void art_start(y2_program *p, const group *groups, int count) {
         fold(text, sizeof(text), groups[i].artist); a.list[i].artist = xstrdup(text);
         fold(text, sizeof(text), groups[i].album); a.list[i].album = xstrdup(text);
         fold(text, sizeof(text), groups[i].title); a.list[i].title = xstrdup(text);
+        snprintf(a.list[i].web, sizeof(a.list[i].web), "%s", groups[i].web);
     }
     a.stop = a.rescan = false;
     a.held = 0;
@@ -537,8 +567,37 @@ unsigned art_revision(void) {
 bool art_busy(int *files_read) {
     pthread_mutex_lock(&a.lock);
     bool busy = a.scanning;
-    for (int i = 0; i < a.count && !busy; i++) busy = a.list[i].wanted && !a.list[i].failed && a.list[i].path && *a.list[i].path;
+    for (int i = 0; i < a.count && !busy; i++) busy = a.list[i].wanted && !a.list[i].failed && a.list[i].path && (*a.list[i].path || *a.list[i].web);
     if (files_read) *files_read = a.scanning ? a.read : -1;
     pthread_mutex_unlock(&a.lock);
     return busy;
+}
+int art_state(int i) {
+    if (art_get(i)) return 1;
+    if (i < 0 || i >= a.count || !a.running) return 2;
+    pthread_mutex_lock(&a.lock);
+    const entry *e = &a.list[i];
+    int state = e->failed || (e->path && !*e->path && !*e->web) ? 2 : 0;
+    pthread_mutex_unlock(&a.lock);
+    return state;
+}
+bool art_web_wanted(int i) {
+    if (i < 0 || i >= a.count || !*a.list[i].web || a.from_web >= WEB_MAX) return false;
+    char name[48];
+    snprintf(name, sizeof(name), "w-%s", a.list[i].web);
+    char *kept = y2_load(a.p, name, NULL);
+    free(kept);
+    return !kept;
+}
+void art_web_store(int i, const void *data, size_t size) {
+    if (i < 0 || i >= a.count || !*a.list[i].web) return;
+    cover *c = size ? shrink(data, size) : NULL;
+    char name[48];
+    snprintf(name, sizeof(name), "w-%s", a.list[i].web);
+    if (!y2_save(a.p, name, c ? (const void *)c : "", c ? sizeof(*c) : 0)) a.from_web++;
+    free(c);
+    pthread_mutex_lock(&a.lock);
+    a.list[i].failed = false;
+    a.revision++;
+    pthread_mutex_unlock(&a.lock);
 }

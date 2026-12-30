@@ -33,11 +33,16 @@ unsigned char *tags_picture(int fd, const tags *t, size_t *size);   /* to free()
 typedef struct {
     int64_t ts;                       /* UTC seconds */
     const char *artist, *album, *title;
-    int duration;
+    int duration, track;
+    const char *mbid;                 /* MusicBrainz recording, "" unknown */
+    const char *web;                  /* MusicBrainz release that has a cover, "" unknown */
+    uint8_t flags;                    /* P_ON_SERVER, P_REMOTE */
     int song, record, performer;      /* ids: the same for the same thing */
 } play;
+#define P_ON_SERVER 1                 /* ListenBrainz has it */
+#define P_REMOTE 2                    /* it came from ListenBrainz */
 
-typedef struct { const char *artist, *album, *title; } group;   /* one cover to find */
+typedef struct { const char *artist, *album, *title, *web; } group;   /* one cover to find */
 
 typedef struct {
     play *plays; int count, room;     /* newest first */
@@ -49,6 +54,17 @@ typedef struct {
 
 void history_load(y2_program *, history *, int offset_minutes);
 void history_clear(y2_program *, history *, int64_t now);
+void history_add(history *, const play *);        /* copies; history_load afterwards */
+void history_save(y2_program *, history *);       /* sorts, newest first */
+
+/* ---- sync.c: ListenBrainz, both ways ---- */
+typedef struct {
+    char title[48], line[3][128];
+    bool ok, end;                     /* end: the app is to close */
+} sync_report;
+bool sync_token(y2_program *, char *token, size_t size);     /* from listenbrainz.txt */
+void sync_status(y2_program *, char *to, size_t size);       /* a line for Settings */
+void sync_run(y2_program *, history *, int offset_minutes, sync_report *);       /* stops the cover thread */
 
 /* ---- art.c: finds and decodes covers on a thread of its own ---- */
 #define COVER 180
@@ -61,6 +77,9 @@ void art_stop(void);
 void art_rescan(void);
 const cover *art_get(int group);      /* NULL: not there (yet); asks for it */
 uint64_t art_folder(int group);       /* 0: unknown */
+int art_state(int group);             /* 0: not known yet, 1: has a picture, 2: has none */
+bool art_web_wanted(int group);       /* never asked for on the web */
+void art_web_store(int group, const void *data, size_t size);   /* size 0: the web has none */
 unsigned art_revision(void);          /* changes when something new is ready */
 bool art_busy(int *files_read);
 
