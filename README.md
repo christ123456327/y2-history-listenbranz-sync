@@ -3,7 +3,8 @@ get a god history UI and option to sync back and forth with listionbranz using t
 
 # still missing
 Listenbranz syncing funcionality
-set a limit for the top artist and albums will probably be capped at the top 50
+
+setting a limit for the top artist and albums will probably be capped at the top 50 but can be customizable in settings 
 
 <img width="480" height="360" alt="3-flow" src="https://github.com/user-attachments/assets/445d9a7b-06dd-4ebe-8a20-76ed190ec2e4" />
 
