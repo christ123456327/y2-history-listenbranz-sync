@@ -17,7 +17,7 @@
 typedef struct {
     char *artist, *album, *title;     /* folded */
     char *path;                       /* "" : looked for and not found; NULL: not looked for yet */
-    char web[37];                     /* the release whose cover the web has, "" unknown */
+    char web[64];                     /* the cover the web has, see app.h; "" unknown */
     int quality;                      /* 0 none, 1 album alone, 2 album and artist */
     bool shared;                      /* its folder holds other albums too */
     bool wanted, failed;
@@ -329,11 +329,17 @@ static cover *make(const char *path, bool shared) {
     return c;
 }
 
+/* The name of the copy of a web cover: no "/" in a file name. */
+static void web_name(const char *web, char *name, size_t size) {
+    snprintf(name, size, "w-%s", web);
+    for (char *at = name; *at; at++) if (*at == '/') *at = '_';
+}
+
 /* A cover that a sync has fetched. */
 static cover *from_web(const char *web) {
     if (!*web) return NULL;
-    char name[48];
-    snprintf(name, sizeof(name), "w-%s", web);
+    char name[80];
+    web_name(web, name, sizeof(name));
     size_t size;
     char *kept = y2_load(a.p, name, &size);
     cover *c = NULL;
@@ -362,7 +368,7 @@ static void decode_waiting(void) {
         if (i < 0) { pthread_mutex_unlock(&a.lock); return; }
         char *path = xstrdup(a.list[i].path);
         bool shared = a.list[i].shared;
-        char web[37];
+        char web[64];
         memcpy(web, a.list[i].web, sizeof(web));
         pthread_mutex_unlock(&a.lock);
         cover *c = *path ? make(path, shared) : NULL;
@@ -583,17 +589,24 @@ int art_state(int i) {
 }
 bool art_web_wanted(int i) {
     if (i < 0 || i >= a.count || !*a.list[i].web || a.from_web >= WEB_MAX) return false;
-    char name[48];
-    snprintf(name, sizeof(name), "w-%s", a.list[i].web);
+    char name[80];
+    web_name(a.list[i].web, name, sizeof(name));
     char *kept = y2_load(a.p, name, NULL);
     free(kept);
     return !kept;
 }
+void art_web_set(int i, const char *web) {
+    if (i < 0 || i >= a.count) return;
+    pthread_mutex_lock(&a.lock);
+    snprintf(a.list[i].web, sizeof(a.list[i].web), "%s", web);
+    a.list[i].failed = false;
+    pthread_mutex_unlock(&a.lock);
+}
 void art_web_store(int i, const void *data, size_t size) {
     if (i < 0 || i >= a.count || !*a.list[i].web) return;
     cover *c = size ? shrink(data, size) : NULL;
-    char name[48];
-    snprintf(name, sizeof(name), "w-%s", a.list[i].web);
+    char name[80];
+    web_name(a.list[i].web, name, sizeof(name));
     if (!y2_save(a.p, name, c ? (const void *)c : "", c ? sizeof(*c) : 0)) a.from_web++;
     free(c);
     pthread_mutex_lock(&a.lock);

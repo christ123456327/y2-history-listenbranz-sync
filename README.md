@@ -4,26 +4,20 @@ Your listening history on the Innioasis Y2, in the look of the Reborn player. It
 Reborn writes, shows it with your own cover art, and syncs it with [ListenBrainz](https://listenbrainz.org) in both
 directions.
 
-# Images
+<img width="480" height="360" alt="Cover Flow of the most played albums" src="https://github.com/user-attachments/assets/445d9a7b-06dd-4ebe-8a20-76ed190ec2e4" />
 
-<img width="480" height="360" alt="image" src="https://github.com/user-attachments/assets/b7364bc2-0c16-4d7a-bf9e-e308f0de9817" />
-
-
-<img width="480" height="360" alt="image" src="https://github.com/user-attachments/assets/243d64f7-aae4-4516-a7d0-457481e074ca" />
-
-
-<img width="896" height="1344" alt="image" src="https://github.com/user-attachments/assets/dd414a4b-efcf-4bde-9a73-ae79622418b8" />
+<img width="480" height="360" alt="Home screen" src="https://github.com/user-attachments/assets/9526c0b2-bd45-4535-9916-afac95831355" />
 
 ## Features
 
-- **Recent:** every play, grouped by day
+- **Recent:** your plays from the past 7 days, grouped by day
 - **Top Albums** (Cover Flow), **Top Artists** and **Top Songs** for 7 days, 30 days, a year or all time
 - **Stats:** plays, listening time, streaks, the last 14 days and the time of day
 - **Covers** from your own music: folder pictures and embedded art, chosen as Reborn chooses them
 - **ListenBrainz sync:** sends your plays, gets your listens, skips what you already have
 - **Covers from the web** for records with no picture on the player, from the
   [Cover Art Archive](https://coverartarchive.org)
-- **Top list size:** 10, 25, **50** (default), 75, 100, 200 or all artists and albums
+- **Top list size:** 10, 25, **50** (default), 75, 100, 200 or all, for albums, artists and songs
 - Japanese and other CJK titles
 
 ## Install
@@ -69,8 +63,8 @@ Press **Back** during a sync to stop it. Sync runs only when you choose it.
   full histories this way. Later syncs get what is new, up to 10,000 listens at a time.
 - A listen that another app uploads late, with an old date, can be missed if newer listens have pushed it far back.
 - ListenBrainz takes no plays from before October 2002, so set the player's clock.
-- A web cover appears when ListenBrainz has matched the listen to a release. For new uploads this can take until
-  a later sync.
+- For a record with no picture, the app asks ListenBrainz which release it is, for up to 150 records in one sync.
+  Sync again for the rest. A song ListenBrainz cannot match, or a release with no art, stays blank.
 
 ## Controls
 
@@ -85,7 +79,7 @@ Press **Back** during a sync to stop it. Sync runs only when you choose it.
 ## Settings
 
 - **Sync ListenBrainz:** shows the account and the time of the last sync
-- **Top List Size:** how far Top Artists and Top Albums go (Top Songs is not limited)
+- **Top List Size:** how far Top Albums, Top Artists and Top Songs go
 - **Time Zone** and **Clock**
 - **Reload Covers:** after you add music or change pictures
 - **Clear History:** hides everything up to now in this app. Your log file and ListenBrainz are not changed. Plays

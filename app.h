@@ -35,7 +35,7 @@ typedef struct {
     const char *artist, *album, *title;
     int duration, track;
     const char *mbid;                 /* MusicBrainz recording, "" unknown */
-    const char *web;                  /* MusicBrainz release that has a cover, "" unknown */
+    const char *web;                  /* cover on the web: "release" or "release/picture", "" unknown */
     uint8_t flags;                    /* P_ON_SERVER, P_REMOTE */
     int song, record, performer;      /* ids: the same for the same thing */
 } play;
@@ -79,6 +79,7 @@ const cover *art_get(int group);      /* NULL: not there (yet); asks for it */
 uint64_t art_folder(int group);       /* 0: unknown */
 int art_state(int group);             /* 0: not known yet, 1: has a picture, 2: has none */
 bool art_web_wanted(int group);       /* never asked for on the web */
+void art_web_set(int group, const char *web);
 void art_web_store(int group, const void *data, size_t size);   /* size 0: the web has none */
 unsigned art_revision(void);          /* changes when something new is ready */
 bool art_busy(int *files_read);

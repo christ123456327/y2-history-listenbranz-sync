@@ -19,7 +19,7 @@ enum { HOME, RECENT, ALBUMS, ARTISTS, SONGS, ALBUM, ARTIST, SONG, STATS, SETTING
 enum { R_DAY, R_PLAY, R_RANK, R_SETTING };
 enum { BY_ALBUM, BY_ARTIST, BY_SONG };
 enum { S_SYNC, S_TOP, S_ZONE, S_CLOCK, S_COVERS, S_CLEAR, S_COUNT };
-/* How many artists and albums the top lists show; 0: all of them. */
+/* How many places the top lists show; 0: all of them. */
 static const int limits[] = {10, 25, 50, 75, 100, 200, 0};
 #define LIMITS ((int)(sizeof(limits) / sizeof(*limits)))
 static const char *const period_names[] = {"7 Days", "30 Days", "Year", "All Time"};
@@ -149,7 +149,7 @@ static ranked *rank(int by, int days, int only_by, uint64_t only, int *found) {
     return all;
 }
 
-/* The top lists of artists and albums end at the chosen place. */
+/* The top lists end at the chosen place. */
 static void shorten(int *count) { if (limit && *count > limit) *count = limit; }
 
 /* What the home screen shows beside its menu. */
@@ -191,7 +191,8 @@ static void build(void) {
     top_count = 0;
     if (v->kind == HOME || v->kind == STATS) sum_home();    /* three rankings: only where shown */
     if (v->kind == RECENT) {
-        for (int i = 0; i < plays.count;) {
+        /* today and the six days before; older plays stay in the history */
+        for (int i = 0, since = today() - 6; i < plays.count && day_of(plays.plays[i].ts) >= since;) {
             int day = day_of(plays.plays[i].ts), end = i;
             while (end < plays.count && day_of(plays.plays[end].ts) == day) end++;
             add_row(R_DAY, day, end - i, 30);
@@ -204,7 +205,7 @@ static void build(void) {
             if (top[i].key == in_front) { flow += i - v->sel; v->sel = i; break; }
     } else if (v->kind == ARTISTS || v->kind == SONGS) {
         top = rank(v->kind == ARTISTS ? BY_ARTIST : BY_SONG, period_days[period], -1, 0, &top_count);
-        if (v->kind == ARTISTS) shorten(&top_count);
+        shorten(&top_count);
         for (int i = 0; i < top_count; i++) add_row(R_RANK, i, 0, 53);
     } else if (is_detail(v->kind)) {
         /* `id` is one of its plays: the same however the rankings change. */
@@ -406,7 +407,7 @@ static void draw_item(const view *v, int i, float y) {
     } else {
         static const char *const names[] = {"Sync ListenBrainz", "Top List Size", "Time Zone", "Clock",
                                             "Reload Covers", "Clear History"};
-        const char *const notes[] = {sync_line, "Top Artists and Top Albums", "For days and times", "How times are written",
+        const char *const notes[] = {sync_line, "Top Albums, Artists and Songs", "For days and times", "How times are written",
                                             "After you change pictures", "Start counting from now"};
         side[0] = 0;
         if (r->ref == S_TOP) {
@@ -532,8 +533,10 @@ static void draw_list(void) {
                   v->kind == ARTIST ? "Artist" : v->kind == SONG ? "Song" : "Settings");
     status(title, true);
     if (!row_count) {
-        centred(W / 2, 170, F_BOLD, 18, TEXT, "Nothing played in this time", 440);
-        centred(W / 2, 198, F_REGULAR, 13, MUTED, "Press Play for a longer one", 440);
+        bool recent = v->kind == RECENT;
+        centred(W / 2, 170, F_BOLD, 18, TEXT, recent ? "Nothing played in the past 7 days" : "Nothing played in this time", 440);
+        centred(W / 2, 198, F_REGULAR, 13, MUTED, recent ? "Older plays are in the top lists and Stats" :
+                "Press Play for a longer one", 440);
     }
 }
 

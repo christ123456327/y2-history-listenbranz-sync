@@ -149,6 +149,17 @@ static char *plain(const char *text) {
     return c;
 }
 
+/* The cover that `release` names: its own picture number when there is one. */
+static char *cover_of(const char *release, const char *picture) {
+    char web[96] = "";
+    if (strlen(release) == 36) {
+        if (*picture && strspn(picture, "0123456789") == strlen(picture) && strlen(picture) < 20 && strcmp(picture, "0"))
+            snprintf(web, sizeof(web), "%s/%s", release, picture);
+        else snprintf(web, sizeof(web), "%s", release);
+    }
+    return xstrdup(web);
+}
+
 /* One page of the answer. The oldest and newest times on it go to `low` and `high`. */
 static int take(const y2_json *all, listens *in, int64_t *low, int64_t *high) {
     int n = 0;
@@ -168,9 +179,9 @@ static int take(const y2_json *all, listens *in, int64_t *low, int64_t *high) {
             .album = plain(y2_json_text(m, "release_name")),
             .duration = seconds > 0 && seconds <= 86400 ? (int)seconds : 0,
             .mbid = xstrdup(either(m, "mbid_mapping.recording_mbid", "additional_info.recording_mbid")),
-            .web = xstrdup(*y2_json_text(m, "mbid_mapping.caa_release_mbid") ?
-                           y2_json_text(m, "mbid_mapping.caa_release_mbid") :
-                           either(m, "mbid_mapping.release_mbid", "additional_info.release_mbid")),
+            .web = *y2_json_text(m, "mbid_mapping.caa_release_mbid") ?
+                   cover_of(y2_json_text(m, "mbid_mapping.caa_release_mbid"), y2_json_text(m, "mbid_mapping.caa_id")) :
+                   cover_of(either(m, "mbid_mapping.release_mbid", "additional_info.release_mbid"), ""),
             .flags = P_ON_SERVER | P_REMOTE};
     }
     return n;
@@ -221,7 +232,7 @@ static bool same(const play *a, const play *b) {
 }
 static void learn(play *mine, const play *theirs) {
     mine->flags |= P_ON_SERVER;
-    if (!*mine->web && strlen(theirs->web) == 36) { free((char *)mine->web); mine->web = xstrdup(theirs->web); }
+    if (strlen(theirs->web) > (strchr(mine->web, '/') ? 999 : strlen(mine->web))) { free((char *)mine->web); mine->web = xstrdup(theirs->web); }
     if (!*mine->mbid && strlen(theirs->mbid) == 36) { free((char *)mine->mbid); mine->mbid = xstrdup(theirs->mbid); }
     if (!mine->duration) mine->duration = theirs->duration;
 }
@@ -280,7 +291,7 @@ static void put_listen(FILE *f, const play *p) {
     quoted(f, p->title);
     if (*p->album) { fputs(",\"release_name\":", f); quoted(f, p->album); }
     fputs(",\"additional_info\":{\"media_player\":\"Y2Reborn\",\"submission_client\":\"History for Y2\","
-          "\"submission_client_version\":\"2\"", f);
+          "\"submission_client_version\":\"4\"", f);
     if (p->duration) fprintf(f, ",\"duration_ms\":%lld", (long long)p->duration * 1000);
     if (p->track) fprintf(f, ",\"tracknumber\":%d", p->track);
     if (*p->mbid) fprintf(f, ",\"recording_mbid\":\"%s\"", p->mbid);
@@ -344,35 +355,101 @@ static bool push(session *s, history *h, outcome *o) {
 
 /* ---- Covers ---- */
 
-static int covers(session *s, const history *h) {
+#define LOOKUPS 150                    /* records asked about in one sync */
+
+/* 1: fetched, 0: the archive has none, -1: it did not answer. */
+static int fetch_cover(session *s, int record, const char *web) {
+    char url[200], *data = NULL;
+    size_t size = 0;
+    if (strchr(web, '/')) snprintf(url, sizeof(url), ARCHIVE "/release/%s-250.jpg", web);
+    else snprintf(url, sizeof(url), ARCHIVE "/release/%s/front-250", web);
+    int status = y2_fetch(s->p, url, &data, &size), result = -1;
+    if (status == 200 && size) { art_web_store(record, data, size); result = 1; }
+    else if (status == 404 || status == 400) { art_web_store(record, "", 0); result = 0; }
+    free(data);
+    return result;
+}
+
+/* A listen ListenBrainz has not matched for us yet, or an old one: ask which release it is.
+ * The answer is to free; "" when there is none; NULL when asking failed. */
+static char *look_up(session *s, const group *g) {
+    char *artist = y2_url_text(g->artist), *title = y2_url_text(g->title), *album = y2_url_text(g->album);
+    char url[4096], *web = NULL;
+    if (artist && title && album &&
+        (size_t)snprintf(url, sizeof(url), API "/1/metadata/lookup/?artist_name=%s&recording_name=%s%s%s&metadata=true&inc=release",
+                         artist, title, *album ? "&release_name=" : "", album) < sizeof(url)) {
+        int status;
+        y2_json *all = ask(s, url, NULL, 0, &status);
+        if (all) {
+            const char *release = either(all, "metadata.release.caa_release_mbid", "release.caa_release_mbid");
+            const char *picture = either(all, "metadata.release.caa_id", "release.caa_id");
+            web = *release ? cover_of(release, picture) : cover_of(y2_json_text(all, "release_mbid"), "");
+            y2_json_free(all);
+        } else if (status == 400) {          /* names it will not take */
+            s->why = NULL;
+            web = xstrdup("");
+        }
+    } else web = xstrdup("");
+    free(artist); free(title); free(album);
+    return web;
+}
+
+typedef struct { int got, none; bool down; } covered;
+
+static covered covers(session *s, history *h) {
+    covered c = {0};
     art_start(s->p, h->groups, h->group_count);
     /* first let the player's own music be looked through: only what it lacks is fetched */
     int read;
     while (art_busy(&read) && read >= 0) {
         char text[64];
         snprintf(text, sizeof(text), "Looking for your own covers … %d", read);
-        if (!going(s, text, -1)) return 0;
+        if (!going(s, text, -1)) return c;
         usleep(100000);
     }
-    int got = 0, failed = 0;
-    for (int i = 0; i < h->group_count && failed < 3; i++) {
-        if (!art_web_wanted(i)) continue;
-        char text[64];
-        snprintf(text, sizeof(text), "Getting covers … %d", got);
-        if (!going(s, text, i * 100 / h->group_count)) break;
+    int failed = 0, asked = 0;
+    bool learned = false;
+    for (int i = 0; i < h->group_count; i++) {
+        if (failed >= 3) { c.down = true; break; }
         int state = 0;                 /* a picture of your own comes first */
         for (int wait = 0; wait < 500 && !(state = art_state(i)); wait++) usleep(10000);
         if (state != 2) continue;
-        char url[160], *data = NULL;
-        size_t size = 0;
-        snprintf(url, sizeof(url), ARCHIVE "/release/%s/front-250", h->groups[i].web);
-        int status = y2_fetch(s->p, url, &data, &size);
-        if (status == 200 && size) { art_web_store(i, data, size); got++; failed = 0; }
-        else if (status == 404 || status == 400) { art_web_store(i, "", 0); failed = 0; }
-        else failed++;
-        free(data);
+        char text[64];
+        snprintf(text, sizeof(text), "Getting covers … %d", c.got);
+        if (!going(s, text, i * 100 / h->group_count)) break;
+        const group *g = &h->groups[i];
+        if (art_web_wanted(i)) {
+            int result = fetch_cover(s, i, g->web);
+            if (result < 0) { failed++; continue; }
+            failed = 0;
+            if (result) { c.got++; continue; }
+        }
+        if (asked >= LOOKUPS) { c.none++; continue; }
+        asked++;
+        char *web = look_up(s, g);
+        if (!web) {                      /* the API did not answer: leave the rest for another time */
+            s->why = NULL;
+            c.down = true;
+            break;
+        }
+        int result = 0;
+        if (*web && strcmp(web, g->web)) {
+            art_web_set(i, web);
+            for (int k = 0; k < h->count; k++) {
+                if (h->plays[k].record != i) continue;
+                free((char *)h->plays[k].web);
+                h->plays[k].web = xstrdup(web);
+                learned = true;
+            }
+            if (art_web_wanted(i)) result = fetch_cover(s, i, web);
+        }
+        free(web);
+        if (result > 0) { c.got++; failed = 0; }
+        else if (result < 0) failed++;
+        else c.none++;
     }
-    return got;
+    if (learned) history_save(s->p, h);    /* last: the records' numbers stay as they are */
+    return c;
 }
 
 /* ---- The whole of it ---- */
@@ -398,7 +475,8 @@ void sync_run(y2_program *p, history *h, int offset_minutes, sync_report *r) {
 
     listens in = {0};
     outcome out = {0};
-    int added = 0, got = 0, status;
+    int added = 0, status;
+    covered got = {0};
     memory m = recall(p);
     if (going(&s, "Connecting to ListenBrainz …", -1)) {
         y2_json *who = ask(&s, API "/1/validate-token", NULL, 0, &status);
@@ -440,7 +518,12 @@ void sync_run(y2_program *p, history *h, int offset_minutes, sync_report *r) {
     snprintf(a, sizeof(a), "%d new from ListenBrainz", added);
     if (out.refused) snprintf(b, sizeof(b), "%d sent, %d refused by the server", out.sent, out.refused);
     else snprintf(b, sizeof(b), "%d sent to ListenBrainz", out.sent);
-    if (synced) snprintf(c, sizeof(c), "%d new cover%s%s", got, got == 1 ? "" : "s", s.cancel ? " (stopped)" : "");
+    if (synced) {
+        int n = snprintf(c, sizeof(c), "%d new cover%s", got.got, got.got == 1 ? "" : "s");
+        if (got.down) snprintf(c + n, sizeof(c) - (size_t)n, ", cover server not answering");
+        else if (got.none) snprintf(c + n, sizeof(c) - (size_t)n, ", %d without one", got.none);
+        if (s.cancel) snprintf(c + strlen(c), sizeof(c) - strlen(c), " (stopped)");
+    }
     r->ok = synced;
     r->end = s.end;
     if (synced) say(r, "Synced", a, b, c);

@@ -45,11 +45,18 @@ static char *clean_id(const char *s) {          /* a MusicBrainz id, or "" */
     return xstrdup(good ? s : "");
 }
 
+static char *clean_web(const char *s) {      /* a release id, maybe with "/picture number" */
+    size_t n = s ? strlen(s) : 0;
+    bool good = n >= 36 && n <= 60 && strspn(s, "0123456789abcdefABCDEF-") == 36 &&
+                (n == 36 || (n > 37 && s[36] == '/' && strspn(s + 37, "0123456789") == n - 37));
+    return xstrdup(good ? s : "");
+}
+
 void history_add(history *h, const play *from) {
     if (h->count == h->room) h->plays = xalloc(h->plays, (size_t)(h->room = h->room ? h->room * 2 : 256) * sizeof(play));
     h->plays[h->count++] = (play){.ts = from->ts, .artist = clean(from->artist), .album = clean(from->album),
                                   .title = clean(from->title), .duration = from->duration, .track = from->track,
-                                  .mbid = clean_id(from->mbid), .web = clean_id(from->web), .flags = from->flags};
+                                  .mbid = clean_id(from->mbid), .web = clean_web(from->web), .flags = from->flags};
 }
 
 /* Lines: artist, album, title, track, length, rating, time, id - separated by tabs. Skipped plays ("S") and
