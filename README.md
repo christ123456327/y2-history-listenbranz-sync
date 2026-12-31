@@ -8,6 +8,9 @@ directions.
 
 <img width="480" height="360" alt="Home screen" src="https://github.com/user-attachments/assets/9526c0b2-bd45-4535-9916-afac95831355" />
 
+<img width="896" height="1344" alt="image" src="https://github.com/user-attachments/assets/122bec83-453a-4462-af2f-9763d0ba5cb1" />
+
+
 ## Features
 
 - **Recent:** your plays from the past 7 days, grouped by day
